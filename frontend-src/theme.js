@@ -1,7 +1,7 @@
-// 与 XSEC Desktop 同一套设计 token。Desktop 把当前主题写成 --xsec-<name> 变量（window-background、
-// content-surface、bg-subtle、bg-hover、text-primary、text-secondary、text-accent、border-default、
-// status-error、status-success、status-warning、radius-md、radius-lg）；宿主没有提供时用下面的默认值，
-// 默认值取自 Desktop 的亮、暗两套 token，并跟随系统外观。
+// 与 XSEC Desktop 同一套设计 token。Desktop 把当前外观写成 --xsec-<name> 变量（go/internal/app/webplugins.go 的 themeVars），
+// 这里只读其中的名字；宿主没有推送时用下面的默认值，取自 Desktop 的亮、暗两套，并跟随系统外观。
+// 派生颜色（color-mix）只写在 @supports 里：旧 WebView 不认识 color-mix 时，带 var() 的声明会在计算值阶段整条失效，
+// 所以 :root 先给一组不带 color-mix 的普通值，@supports 通过时再换成派生值。
 export const themeStyles = `
 :root {
   --d-canvas: #f7f7f8; --d-surface: #ffffff; --d-subtle: #f0f0f2; --d-hover: #eaeaed;
@@ -23,44 +23,65 @@ export const themeStyles = `
   --ui-text: var(--xsec-text-primary, var(--d-text));
   --ui-muted: var(--xsec-text-secondary, var(--d-muted));
   --ui-border: var(--xsec-border-default, var(--d-border));
-  --ui-accent: var(--xsec-text-accent, var(--d-accent));
-  --ui-on-accent: #ffffff;
+  --ui-hairline: var(--xsec-border-subtle, var(--d-border));
+  /* 文字和图标用强调色；它与焦点环同值。 */
+  --ui-accent: var(--xsec-accent, var(--d-accent));
+  /* 实心底（主操作、行内评论按钮）用 text-accent，底上的文字用 on-accent。 */
+  --ui-accent-fill: var(--xsec-text-accent, var(--d-accent));
+  --ui-on-accent: var(--xsec-on-accent, #ffffff);
+  --ui-focus: var(--xsec-focus, var(--ui-accent));
   --ui-danger: var(--xsec-status-error, var(--d-danger));
   --ui-success: var(--xsec-status-success, var(--d-success));
   --ui-warning: var(--xsec-status-warning, var(--d-warning));
   --ui-radius: var(--xsec-radius-md, 8px);
   --ui-radius-panel: var(--xsec-radius-lg, 12px);
-  /* 由上面几项推出：强调色当文字用时向正文色靠拢，亮暗两套底上都读得清；淡底用于选中和高亮。 */
-  --ui-accent-text: color-mix(in srgb, var(--ui-accent) 64%, var(--ui-text));
-  --ui-accent-soft: color-mix(in srgb, var(--ui-accent) 14%, transparent);
-  --ui-accent-hover: color-mix(in srgb, var(--ui-accent) 88%, var(--ui-text));
-  --ui-faint: color-mix(in srgb, var(--ui-muted) 72%, var(--ui-surface));
-  --ui-hairline: color-mix(in srgb, var(--ui-text) 10%, transparent);
-  --ui-danger-soft: color-mix(in srgb, var(--ui-danger) 12%, transparent);
-  --ui-success-soft: color-mix(in srgb, var(--ui-success) 14%, transparent);
-  --ui-warning-soft: color-mix(in srgb, var(--ui-warning) 16%, transparent);
-  --ui-shadow: 0 8px 24px rgb(0 0 0 / 12%), 0 1px 2px rgb(0 0 0 / 8%);
+  /* 字号跟随 Desktop 的字体缩放；其余字号按 14px 基准的比例推出，默认外观不变。 */
+  --ui-font-size: calc(var(--xsec-font-size-base, 14px) * var(--xsec-font-scale, 1));
+  --ui-font-xs: calc(var(--ui-font-size) * 11 / 14);
+  --ui-font-sm: calc(var(--ui-font-size) * 12 / 14);
+  --ui-font-code: calc(var(--ui-font-size) * 13 / 14);
+  --ui-line-code: calc(var(--ui-font-size) * 20 / 14);
+  --ui-shadow: 0 8px 24px rgba(0, 0, 0, .12), 0 1px 2px rgba(0, 0, 0, .08);
   --ui-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
   --ui-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
   --ui-ease: cubic-bezier(.2, 0, 0, 1);
+  /* 派生色的普通值：旧 WebView 用这一组，@supports 通过时由下面的块覆盖。 */
+  --ui-accent-soft: var(--ui-hover);
+  --ui-accent-hover: var(--ui-accent-fill);
+  --ui-danger-soft: var(--ui-subtle);
+  --ui-faint: var(--ui-muted);
+  --ui-pressed: var(--ui-hover);
+  --ui-row-hover: var(--ui-subtle);
+  --ui-selection: var(--ui-hover);
+  --ui-scrollbar: var(--ui-border);
   background: var(--ui-surface);
   color: var(--ui-text);
-  font: 14px/1.45 var(--ui-font);
+  font-family: var(--ui-font);
+  font-size: var(--ui-font-size);
+  line-height: 1.45;
   -webkit-font-smoothing: antialiased;
 }
-/* 强调色上的文字按强调色的明度取白或黑。声明里带 var()，旧 WebView 要到计算值时才失效，所以必须包在 @supports 里。 */
-@supports (color: oklch(from red l c h)) {
-  :root { --ui-on-accent: oklch(from var(--ui-accent) clamp(0, (.65 - l) * 1000, 1) 0 0); }
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+  :root {
+    --ui-accent-soft: color-mix(in srgb, var(--ui-accent) 14%, transparent);
+    --ui-accent-hover: color-mix(in srgb, var(--ui-accent-fill) 88%, var(--ui-text));
+    --ui-danger-soft: color-mix(in srgb, var(--ui-danger) 12%, transparent);
+    --ui-faint: color-mix(in srgb, var(--ui-muted) 72%, var(--ui-surface));
+    --ui-pressed: color-mix(in srgb, var(--ui-hover) 80%, var(--ui-text));
+    --ui-row-hover: color-mix(in srgb, var(--ui-hover) 60%, transparent);
+    --ui-selection: color-mix(in srgb, var(--ui-accent) 28%, transparent);
+    --ui-scrollbar: color-mix(in srgb, var(--ui-muted) 40%, transparent);
+  }
 }
 *, *::before, *::after { box-sizing: border-box; }
 html, body, [data-xsec-plugin-root] { min-width: 0; min-height: 100%; margin: 0; }
 button, textarea, input { font: inherit; color: inherit; }
 button { -webkit-tap-highlight-color: transparent; }
-:focus-visible { outline: 2px solid var(--ui-accent-text); outline-offset: 1px; }
-::selection { background: color-mix(in srgb, var(--ui-accent) 28%, transparent); }
-* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--ui-muted) 40%, transparent) transparent; }
+:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 1px; }
+::selection { background: var(--ui-selection); }
+* { scrollbar-width: thin; scrollbar-color: var(--ui-scrollbar) transparent; }
 
-/* 按钮：默认灰底，主操作强调色实心，图标按钮透明底。高度 32，与 Desktop 的紧凑密度一致。 */
+/* 按钮：默认灰底，主操作用强调色实心，图标按钮透明底。高度 32，与 Desktop 的紧凑密度一致。 */
 .ui-button {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   height: 32px; padding: 0 12px; border: 0; border-radius: var(--ui-radius);
@@ -68,9 +89,9 @@ button { -webkit-tap-highlight-color: transparent; }
   transition: background-color .12s var(--ui-ease), color .12s var(--ui-ease), opacity .12s var(--ui-ease);
 }
 .ui-button:hover:not(:disabled) { background: var(--ui-hover); }
-.ui-button:active:not(:disabled) { background: color-mix(in srgb, var(--ui-hover) 80%, var(--ui-text)); }
+.ui-button:active:not(:disabled) { background: var(--ui-pressed); }
 .ui-button:disabled { cursor: not-allowed; opacity: .45; }
-.ui-button.is-primary { background: var(--ui-accent); color: var(--ui-on-accent); }
+.ui-button.is-primary { background: var(--ui-accent-fill); color: var(--ui-on-accent); }
 .ui-button.is-primary:hover:not(:disabled) { background: var(--ui-accent-hover); }
 .ui-button.is-ghost { background: transparent; color: var(--ui-muted); }
 .ui-button.is-ghost:hover:not(:disabled) { background: var(--ui-hover); color: var(--ui-text); }
@@ -85,7 +106,7 @@ button { -webkit-tap-highlight-color: transparent; }
 }
 .ui-notice svg { flex: 0 0 auto; margin-top: 2px; }
 .ui-notice span { flex: 1; min-width: 0; }
-.ui-notice .ui-button { height: 26px; padding: 0 8px; font-size: 12px; margin: -2px 0; background: transparent; color: inherit; box-shadow: inset 0 0 0 1px currentColor; }
+.ui-notice .ui-button { height: 26px; padding: 0 8px; font-size: var(--ui-font-sm); margin: -2px 0; background: transparent; color: inherit; box-shadow: inset 0 0 0 1px currentColor; }
 .ui-toast {
   position: fixed; left: 50%; bottom: 16px; z-index: 5; transform: translateX(-50%);
   display: flex; align-items: center; gap: 8px; max-width: calc(100% - 32px); padding: 7px 12px 7px 10px;
@@ -104,13 +125,13 @@ button { -webkit-tap-highlight-color: transparent; }
 .ui-info-tip {
   display: none; position: absolute; top: calc(100% + 6px); left: 0; z-index: 6; width: max-content; max-width: min(240px, 70vw);
   padding: 6px 10px; border: 1px solid var(--ui-hairline); border-radius: var(--ui-radius); background: var(--ui-surface);
-  color: var(--ui-text); box-shadow: var(--ui-shadow); font-size: 12px; font-weight: 400; line-height: 1.5; text-align: left; white-space: normal;
+  color: var(--ui-text); box-shadow: var(--ui-shadow); font-size: var(--ui-font-sm); font-weight: 400; line-height: 1.5; text-align: left; white-space: normal;
 }
 .ui-info:hover .ui-info-tip, .ui-info:focus-visible .ui-info-tip, .ui-info[aria-expanded="true"] .ui-info-tip { display: block; }
 
 .ui-empty { display: grid; justify-items: center; align-content: center; gap: 10px; min-height: 220px; padding: 32px 24px; color: var(--ui-muted); text-align: center; }
 .ui-empty-mark { display: grid; width: 40px; height: 40px; place-items: center; border-radius: var(--ui-radius-panel); background: var(--ui-subtle); color: var(--ui-muted); }
-.ui-empty strong { color: var(--ui-text); font-size: 14px; font-weight: 600; }
+.ui-empty strong { color: var(--ui-text); font-size: var(--ui-font-size); font-weight: 600; }
 .ui-empty.is-error .ui-empty-mark { background: var(--ui-danger-soft); color: var(--ui-danger); }
 .ui-empty p { max-width: 320px; margin: 0; overflow-wrap: anywhere; }
 
