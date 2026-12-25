@@ -11,7 +11,7 @@ const expectedMethods = [
   "host.workspace.composer.insert",
 ];
 
-if (manifest.version !== "2.1.1") throw new Error("项目文件插件版本必须为 2.1.1");
+if (manifest.version !== "2.2.0") throw new Error("项目文件插件版本必须为 2.2.0");
 if (extension.schemaVersion !== 3) throw new Error("项目文件插件必须使用 schemaVersion 3");
 if (extension.contributes?.agentTools !== undefined) throw new Error("项目文件插件不得声明 agentTools");
 if (codexManifest.name !== manifest.name || codexManifest.version !== manifest.version) {
