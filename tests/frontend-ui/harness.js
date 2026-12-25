@@ -87,9 +87,9 @@ function createHost(log) {
     apiVersion: "1.4",
     request(method, params = {}) {
       log.push({ method, params });
-      if (method === "xsec.files.list") return Promise.resolve({ files: FILES[params.directory ?? ""] ?? [] });
-      if (method === "xsec.files.read") return Promise.resolve({ content: SAMPLE_LINES.join("\n") });
-      if (method === "xsec.workspace.composer.path.add" || method === "xsec.workspace.composer.line-comment.add") {
+      if (method === "host.fs.list") return Promise.resolve({ files: FILES[params.path ?? ""] ?? [] });
+      if (method === "host.fs.read") return Promise.resolve({ content: SAMPLE_LINES.join("\n") });
+      if (method === "host.workspace.composer.insert") {
         return Promise.resolve({});
       }
       return Promise.reject(new Error(`未预期的宿主方法：${method}`));
@@ -282,12 +282,12 @@ async function runSubmit(testCase) {
   textarea.dispatchEvent(new Event("input", { bubbles: true }));
   requireElement(root, ".project-files-primary").click();
   await waitFor("提交后关闭行评论", () => !root.querySelector(".file-line-comment-editor"));
-  const request = log.find((item) => item.method === "xsec.workspace.composer.line-comment.add");
+  const request = log.find((item) => item.method === "host.workspace.composer.insert" && item.params?.kind === "line-comment");
   expect(request, "提交后没有发送行评论请求");
-  expectEqual(request.params.comment, COMMENT_TEXT, "评论内容");
-  expectEqual(request.params.line, COMMENT_LINE, "评论行号");
-  expectEqual(request.params.path, "src/app.js", "评论文件路径");
-  expectEqual(request.params.expectedLine, SAMPLE_LINES[COMMENT_LINE - 1], "期望的行内容");
+  expectEqual(request.params.reference?.comment, COMMENT_TEXT, "评论内容");
+  expectEqual(request.params.reference?.line, COMMENT_LINE, "评论行号");
+  expectEqual(request.params.reference?.path, "src/app.js", "评论文件路径");
+  expectEqual(request.params.reference?.expectedLine, SAMPLE_LINES[COMMENT_LINE - 1], "期望的行内容");
 }
 
 const RUNNERS = { tree: runTree, preview: runPreview, font: runFont, fallback: runFallback, submit: runSubmit };
