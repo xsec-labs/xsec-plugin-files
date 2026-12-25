@@ -916,16 +916,16 @@ var ProjectFilesController = class {
 function createProjectFilesController(host) {
   const api = {
     list(directory) {
-      return host.request("xsec.files.list", { directory: directory || void 0 });
+      return host.request("host.fs.list", { path: directory || "" });
     },
     read(path) {
-      return host.request("xsec.files.read", { path });
+      return host.request("host.fs.read", { path });
     },
     addPath(entry) {
-      return host.request("xsec.workspace.composer.path.add", entry);
+      return host.request("host.workspace.composer.insert", { kind: "path", reference: entry });
     },
     addLineComment(comment) {
-      return host.request("xsec.workspace.composer.line-comment.add", comment);
+      return host.request("host.workspace.composer.insert", { kind: "line-comment", reference: comment });
     }
   };
   return new ProjectFilesController(api);
