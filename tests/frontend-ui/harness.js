@@ -284,10 +284,10 @@ async function runSubmit(testCase) {
   await waitFor("提交后关闭行评论", () => !root.querySelector(".file-line-comment-editor"));
   const request = log.find((item) => item.method === "host.workspace.composer.insert" && item.params?.kind === "line-comment");
   expect(request, "提交后没有发送行评论请求");
-  expectEqual(request.params.comment, COMMENT_TEXT, "评论内容");
-  expectEqual(request.params.line, COMMENT_LINE, "评论行号");
-  expectEqual(request.params.path, "src/app.js", "评论文件路径");
-  expectEqual(request.params.expectedLine, SAMPLE_LINES[COMMENT_LINE - 1], "期望的行内容");
+  expectEqual(request.params.reference?.comment, COMMENT_TEXT, "评论内容");
+  expectEqual(request.params.reference?.line, COMMENT_LINE, "评论行号");
+  expectEqual(request.params.reference?.path, "src/app.js", "评论文件路径");
+  expectEqual(request.params.reference?.expectedLine, SAMPLE_LINES[COMMENT_LINE - 1], "期望的行内容");
 }
 
 const RUNNERS = { tree: runTree, preview: runPreview, font: runFont, fallback: runFallback, submit: runSubmit };
