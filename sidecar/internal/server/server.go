@@ -15,7 +15,7 @@ import (
 
 const (
 	ServerName = "xsec-files-mcp"
-	Version    = "2.3.0"
+	Version    = "2.3.1"
 )
 
 // Options configures the files MCP server.

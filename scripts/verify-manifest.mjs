@@ -11,13 +11,13 @@ const expectedMethods = [
   "host.workspace.composer.insert",
 ];
 
-if (manifest.version !== "2.3.0") throw new Error("项目文件插件版本必须为 2.3.0");
+if (manifest.version !== "2.3.1") throw new Error("项目文件插件版本必须为 2.3.1");
 if (extension.schemaVersion !== 3) throw new Error("项目文件插件必须使用 schemaVersion 3");
 if (extension.contributes?.agentTools !== undefined) throw new Error("项目文件插件不得声明 agentTools");
 if (codexManifest.name !== manifest.name || codexManifest.version !== manifest.version) {
   throw new Error("Codex 插件元数据必须与发布清单保持一致");
 }
-if (extension?.engines?.pluginApi !== "^2.0.0") throw new Error("项目文件插件需要 Plugin API ^2.0.0");
+if (extension?.engines?.pluginApi !== "^2.3.0") throw new Error("项目文件插件需要 Plugin API ^2.3.0");
 if (Object.keys(extension?.frontendApi?.methods ?? {}).sort().join("|") !== expectedMethods.join("|")) {
   throw new Error("项目文件插件 RPC 声明不完整");
 }
