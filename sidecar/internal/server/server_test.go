@@ -33,10 +33,18 @@ func TestEmbeddedFilesMCPUsesHostRootAndFailsClosed(t *testing.T) {
 		var req struct {
 			ID     any    `json:"id"`
 			Method string `json:"method"`
+			Params struct {
+				Tool string `json:"tool"`
+			} `json:"params"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		switch req.Method {
 		case "host.context.resolve":
+			// The Host only lets this caller use these two tools.
+			if req.Params.Tool != "files_list" && req.Params.Tool != "files_read" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32001, "message": "tool not allowed"}})
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"projectId": "prj-1", "role": "parent"}})
 		case methodRootResolve:
 			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"projectId": "prj-1", "rootPath": root, "readOnly": true}})
@@ -93,5 +101,14 @@ func TestEmbeddedFilesMCPUsesHostRootAndFailsClosed(t *testing.T) {
 	})
 	if err != nil || !denied.IsError {
 		t.Fatalf("expected unauthorized refusal, got err=%v res=%+v", err, denied)
+	}
+
+	notAllowed, err := session.CallTool(ctx, &sdk.CallToolParams{
+		Name:      "files_search",
+		Meta:      sdk.Meta{hostsdk.ContextHandleMetaKey: "valid-tok"},
+		Arguments: map[string]any{"query": "xsec"},
+	})
+	if err != nil || !notAllowed.IsError {
+		t.Fatalf("a tool the Host does not allow was run: err=%v res=%+v", err, notAllowed)
 	}
 }
