@@ -12,7 +12,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/xsec-labs/xsec-plugin-files/sidecar/internal/hostrpc"
+	"github.com/xsec-labs/xsec-plugins/sdk/go/hostsdk"
 )
 
 func TestEmbeddedFilesMCPUsesHostRootAndFailsClosed(t *testing.T) {
@@ -33,12 +33,20 @@ func TestEmbeddedFilesMCPUsesHostRootAndFailsClosed(t *testing.T) {
 		var req struct {
 			ID     any    `json:"id"`
 			Method string `json:"method"`
+			Params struct {
+				Tool string `json:"tool"`
+			} `json:"params"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		switch req.Method {
-		case hostrpc.MethodContextResolve:
+		case "host.context.resolve":
+			// The Host only lets this caller use these two tools.
+			if req.Params.Tool != "files_list" && req.Params.Tool != "files_read" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32001, "message": "tool not allowed"}})
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"projectId": "prj-1", "role": "parent"}})
-		case hostrpc.MethodFSRootResolve:
+		case methodRootResolve:
 			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"projectId": "prj-1", "rootPath": root, "readOnly": true}})
 		default:
 			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32601, "message": "unknown"}})
@@ -46,7 +54,7 @@ func TestEmbeddedFilesMCPUsesHostRootAndFailsClosed(t *testing.T) {
 	}))
 	defer hostSrv.Close()
 
-	hc, err := hostrpc.New(hostSrv.URL)
+	hc, err := hostsdk.New(hostSrv.URL+"/plugin-host-rpc", HostTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +78,7 @@ func TestEmbeddedFilesMCPUsesHostRootAndFailsClosed(t *testing.T) {
 
 	listRes, err := session.CallTool(ctx, &sdk.CallToolParams{
 		Name:      "files_list",
-		Meta:      sdk.Meta{"xsecContextHandle": "valid-tok"},
+		Meta:      sdk.Meta{hostsdk.ContextHandleMetaKey: "valid-tok"},
 		Arguments: map[string]any{"path": ""},
 	})
 	if err != nil || listRes.IsError || !strings.Contains(listRes.Content[0].(*sdk.TextContent).Text, `"files"`) || !strings.Contains(listRes.Content[0].(*sdk.TextContent).Text, "notes.txt") {
@@ -79,7 +87,7 @@ func TestEmbeddedFilesMCPUsesHostRootAndFailsClosed(t *testing.T) {
 
 	readRes, err := session.CallTool(ctx, &sdk.CallToolParams{
 		Name:      "files_read",
-		Meta:      sdk.Meta{"xsecContextHandle": "valid-tok"},
+		Meta:      sdk.Meta{hostsdk.ContextHandleMetaKey: "valid-tok"},
 		Arguments: map[string]any{"path": "notes.txt"},
 	})
 	if err != nil || readRes.IsError || !strings.Contains(readRes.Content[0].(*sdk.TextContent).Text, "xsec decoupled") {
@@ -88,10 +96,19 @@ func TestEmbeddedFilesMCPUsesHostRootAndFailsClosed(t *testing.T) {
 
 	denied, err := session.CallTool(ctx, &sdk.CallToolParams{
 		Name:      "files_read",
-		Meta:      sdk.Meta{"xsecContextHandle": "bad-tok"},
+		Meta:      sdk.Meta{hostsdk.ContextHandleMetaKey: "bad-tok"},
 		Arguments: map[string]any{"path": "notes.txt"},
 	})
 	if err != nil || !denied.IsError {
 		t.Fatalf("expected unauthorized refusal, got err=%v res=%+v", err, denied)
+	}
+
+	notAllowed, err := session.CallTool(ctx, &sdk.CallToolParams{
+		Name:      "files_search",
+		Meta:      sdk.Meta{hostsdk.ContextHandleMetaKey: "valid-tok"},
+		Arguments: map[string]any{"query": "xsec"},
+	})
+	if err != nil || !notAllowed.IsError {
+		t.Fatalf("a tool the Host does not allow was run: err=%v res=%+v", err, notAllowed)
 	}
 }
