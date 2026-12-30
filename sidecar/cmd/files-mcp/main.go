@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/xsec-labs/xsec-plugin-files/sidecar/internal/hostrpc"
 	"github.com/xsec-labs/xsec-plugin-files/sidecar/internal/mcpsdk"
 	"github.com/xsec-labs/xsec-plugin-files/sidecar/internal/server"
+	"github.com/xsec-labs/xsec-plugins/sdk/go/hostsdk"
 )
 
 const standaloneRootEnv = "FILES_ROOT"
@@ -21,10 +21,10 @@ func main() {
 }
 
 func run() error {
-	var hostClient *hostrpc.Client
-	if endpoint, ok := hostrpc.EndpointFromEnv(); ok && endpoint != "" {
+	var hostClient *hostsdk.Client
+	if endpoint, ok := hostsdk.EndpointFromEnv(); ok && endpoint != "" {
 		var err error
-		hostClient, err = hostrpc.New(endpoint)
+		hostClient, err = hostsdk.New(endpoint, server.HostTimeout)
 		if err != nil {
 			return err
 		}

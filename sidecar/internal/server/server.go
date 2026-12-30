@@ -7,26 +7,32 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/xsec-labs/xsec-plugin-files/sidecar/internal/fsops"
-	"github.com/xsec-labs/xsec-plugin-files/sidecar/internal/hostrpc"
 	"github.com/xsec-labs/xsec-plugin-files/sidecar/internal/mcpsdk"
+	"github.com/xsec-labs/xsec-plugins/sdk/go/hostsdk"
 )
 
 const (
 	ServerName = "xsec-files-mcp"
 	Version    = "2.3.1"
+
+	// HostTimeout bounds one Host call.
+	HostTimeout = 10 * time.Second
+
+	methodRootResolve = "host.fs.root.resolve"
 )
 
 // Options configures the files MCP server.
 type Options struct {
-	Host           *hostrpc.Client
+	Host           *hostsdk.Client
 	StandaloneRoot string
 }
 
 // Server serves read-only project file browsing and search over stdio MCP.
 type Server struct {
-	host           *hostrpc.Client
+	host           *hostsdk.Client
 	standaloneRoot string
 	mcp            *mcpsdk.StdioServer
 }
@@ -80,13 +86,22 @@ func (s *Server) resolveRoot(ctx context.Context, req *mcpsdk.CallToolRequest) (
 	if s.host == nil {
 		return s.standaloneRoot, nil
 	}
-	token := contextHandleFrom(req.Params.Meta)
+	token := hostsdk.Handle(req.Params.Meta)
 	if token == "" {
 		return "", errors.New("embedded files-mcp requires a Host context token")
 	}
-	binding, err := s.host.ResolveProjectRoot(ctx, token, req.Params.Name)
-	if err != nil {
+	// The Host checks here that the caller may use this tool.
+	if _, err := s.host.ResolveContext(ctx, token, req.Params.Name); err != nil {
 		return "", err
+	}
+	var binding struct {
+		RootPath string `json:"rootPath"`
+	}
+	if err := s.host.Call(ctx, token, methodRootResolve, struct{}{}, &binding); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(binding.RootPath) == "" {
+		return "", errors.New("the Host returned no workspace folder")
 	}
 	return binding.RootPath, nil
 }
@@ -138,15 +153,6 @@ func toolDescriptors() []*mcpsdk.Tool {
 		{Name: "files_read", Description: "Read a UTF-8 text file inside the bound project workspace.", InputSchema: objSchema},
 		{Name: "files_search", Description: "Search UTF-8 text files inside the bound project workspace.", InputSchema: objSchema},
 	}
-}
-
-func contextHandleFrom(meta map[string]any) string {
-	for _, key := range []string{"xsecContextHandle", "contextHandle", "hostToken"} {
-		if raw, ok := meta[key].(string); ok && strings.TrimSpace(raw) != "" {
-			return strings.TrimSpace(raw)
-		}
-	}
-	return ""
 }
 
 func decodeStrict(raw json.RawMessage, dst any) error {
