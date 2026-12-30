@@ -16,7 +16,7 @@ import (
 
 const (
 	ServerName = "xsec-files-mcp"
-	Version    = "2.3.1"
+	Version    = "2.3.2"
 
 	// HostTimeout bounds one Host call.
 	HostTimeout = 10 * time.Second
