@@ -1,97 +1,220 @@
-import { formatFileSize } from "./model.js";
-import { icon } from "./icons.js";
-import { actionButton, element, emptyPanel, errorNotice, errorPanel, loadingPanel, noticePanel } from "./view-utils.js";
+// 右侧文件树：项目名一行、筛选框、可展开的目录树或筛选结果。
+import { fileIcon, icon } from "./icons.js";
+import { entryMenu, rootMenu } from "./menus.js";
+import { MAX_SEARCH_RESULTS, formatFileSize, joinPath, parentPath } from "./model.js";
+import { actionButton, element, emptyPanel, errorNotice, iconButton, loadingPanel, onContextMenu } from "./view-utils.js";
 
-function entryAction(controller, entry) {
-  return entry.isDirectory ? () => { void controller.toggleDirectory(entry); } : () => { void controller.openFile(entry); };
+function editRow(controller, depth, isDirectory) {
+  const edit = controller.state.edit;
+  const row = element("div", "tree-row is-editing");
+  row.style.setProperty("--depth", String(depth));
+  const glyph = element("span", "tree-icon");
+  glyph.append(isDirectory ? icon("folder") : fileIcon(edit.value));
+  const input = element("input", "tree-input");
+  input.value = edit.value;
+  input.setAttribute("aria-label", edit.mode === "rename" ? "新名称" : isDirectory ? "新文件夹名称" : "新文件名称");
+  input.spellcheck = false;
+  input.addEventListener("input", () => { edit.value = input.value; });
+  input.addEventListener("keydown", (event) => {
+    event.stopPropagation();
+    if (event.isComposing) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void controller.commitEdit();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      controller.cancelEdit();
+    }
+  });
+  // 重画时旧输入框失焦也会触发 blur，所以只认仍在页面上的那一个。
+  input.addEventListener("blur", () => { queueMicrotask(() => { if (input.isConnected) void controller.commitEdit(); }); });
+  queueMicrotask(() => {
+    if (!input.isConnected) return;
+    input.focus();
+    if (edit.select) {
+      const dot = input.value.lastIndexOf(".");
+      input.setSelectionRange(0, dot > 0 && !isDirectory ? dot : input.value.length);
+      edit.select = false;
+    }
+  });
+  row.append(element("span", "tree-chevron"), glyph, input);
+  return row;
 }
 
-function addButton(controller, entry) {
-  const label = `添加 ${entry.name} 到会话`;
-  const button = actionButton("ui-button is-ghost is-icon file-tree-add-action", label, () => { void controller.addPath(entry); });
-  const busy = controller.state.addingPaths.has(entry.path);
-  button.disabled = !controller.composerWritable || busy;
-  button.title = controller.composerWritable ? "添加到会话" : "当前会话不可编辑";
-  if (busy) button.setAttribute("aria-busy", "true");
-  button.append(icon(busy ? "refresh" : "at", 14));
-  return button;
-}
-
-function row(controller, entry, depth) {
-  const branch = element("div", "file-tree-branch");
-  const item = element("div", "file-tree-row");
-  item.style.setProperty("--file-tree-depth", String(depth));
-  const main = actionButton("file-tree-main-action", entry.isDirectory ? `展开 ${entry.name}` : `打开 ${entry.name}`, entryAction(controller, entry));
-  main.setAttribute("role", "treeitem");
-  const expanded = controller.state.expanded.has(entry.path);
-  if (entry.isDirectory) main.setAttribute("aria-expanded", String(expanded));
-  const chevron = element("span", `file-tree-chevron${expanded ? " is-open" : ""}`);
+function entryRow(controller, entry, depth, { secondary = "" } = {}) {
+  const { state } = controller;
+  if (state.edit?.mode === "rename" && state.edit.path === entry.path && !state.query) {
+    return editRow(controller, depth, entry.isDirectory);
+  }
+  const expanded = entry.isDirectory && state.expanded.has(entry.path) && !state.query;
+  const row = actionButton("tree-row", entry.isDirectory ? `展开 ${entry.name}` : `打开 ${entry.name}`, () => {
+    state.focused = entry.path;
+    if (!entry.isDirectory) void controller.openFile(entry.path);
+    else if (state.query) void controller.reveal(entry.path, { expand: true });
+    else void controller.toggleDirectory(entry.path);
+  });
+  row.dataset.path = entry.path;
+  row.dataset.directory = String(entry.isDirectory);
+  row.setAttribute("role", "treeitem");
+  row.setAttribute("aria-level", String(depth + 1));
+  if (entry.isDirectory) row.setAttribute("aria-expanded", String(expanded));
+  if (state.active === entry.path) row.classList.add("is-active");
+  row.setAttribute("aria-selected", String(state.active === entry.path));
+  row.style.setProperty("--depth", String(depth));
+  row.title = entry.isDirectory ? entry.path : `${entry.path}\n${formatFileSize(entry.size)}`;
+  const chevron = element("span", `tree-chevron${expanded ? " is-open" : ""}`);
   if (entry.isDirectory) chevron.append(icon("chevronRight", 12));
-  const glyph = element("span", `file-tree-icon${entry.isDirectory ? " is-directory" : ""}`);
-  glyph.append(icon(entry.isDirectory ? (expanded ? "folderOpen" : "folder") : "file"));
-  const name = element("span", "file-tree-name", entry.name);
-  const metadata = element("small", "file-tree-metadata", entry.isDirectory && controller.state.loadingDirectories.has(entry.path) ? "加载中…" : entry.isDirectory ? "" : formatFileSize(entry.size));
-  main.append(chevron, glyph, name, metadata);
-  item.append(main, addButton(controller, entry));
-  branch.append(item);
-  if (entry.isDirectory && expanded) appendDirectory(branch, controller, entry.path, depth + 1);
-  return branch;
+  const glyph = element("span", `tree-icon${entry.isDirectory ? " is-directory" : ""}`);
+  glyph.append(entry.isDirectory ? icon(expanded ? "folderOpen" : "folder") : fileIcon(entry.name));
+  row.append(chevron, glyph, element("span", "tree-name", entry.name));
+  if (secondary) row.append(element("small", "tree-secondary", secondary));
+  row.addEventListener("dblclick", () => { if (!entry.isDirectory) void controller.openFile(entry.path, { pin: true }); });
+  onContextMenu(row, controller, () => {
+    state.focused = entry.path;
+    return entryMenu(controller, entry);
+  });
+  return row;
 }
 
-function appendDirectory(parent, controller, directory, depth) {
-  const files = controller.state.filesByDirectory.get(directory);
-  const error = controller.state.directoryErrors.get(directory);
+function appendDirectory(list, controller, directory, depth) {
+  const { state } = controller;
+  if (state.edit?.mode === "create" && state.edit.directory === directory) list.append(editRow(controller, depth, state.edit.isDirectory));
+  const error = state.directoryErrors.get(directory);
   if (error) {
-    const notice = errorNotice(error, () => { void controller.loadDirectory(directory); });
-    notice.style.setProperty("--file-tree-depth", String(depth));
-    parent.append(notice);
+    const notice = errorNotice(error, () => void controller.loadDirectory(directory));
+    notice.style.setProperty("--depth", String(depth));
+    list.append(notice);
     return;
   }
-  if (!files) {
-    const loading = loadingPanel(3);
-    loading.style.setProperty("--file-tree-depth", String(depth));
-    parent.append(loading);
+  const entries = state.directories.get(directory);
+  if (!entries) {
+    const loading = loadingPanel(directory ? 2 : 8);
+    loading.style.setProperty("--depth", String(depth));
+    list.append(loading);
     return;
   }
-  for (const entry of files) parent.append(row(controller, entry, depth));
+  for (const entry of entries) {
+    list.append(entryRow(controller, entry, depth));
+    if (entry.isDirectory && state.expanded.has(entry.path)) appendDirectory(list, controller, entry.path, depth + 1);
+  }
+  if (!directory && !entries.length && !state.edit) list.append(emptyPanel("项目目录为空"));
 }
 
-function toolbar(controller) {
-  const header = element("header", "project-files-toolbar");
-  header.append(element("strong", "", "项目文件"));
-  const refresh = actionButton("ui-button is-ghost is-icon project-files-refresh", "刷新项目文件", () => controller.refresh());
-  const loading = controller.state.loadingDirectories.has("");
-  refresh.disabled = loading;
-  refresh.title = "刷新";
-  if (loading) refresh.setAttribute("aria-busy", "true");
-  refresh.append(icon("refresh"));
-  header.append(refresh);
-  return header;
+function appendResults(list, controller) {
+  const { state } = controller;
+  if (state.searchError) list.append(errorNotice(state.searchError, () => void controller.search()));
+  else if (!state.results) list.append(loadingPanel(4));
+  else if (!state.results.length) list.append(emptyPanel(state.searching ? "正在查找…" : "没有匹配的文件", { iconName: "search" }));
+  else {
+    for (const entry of state.results) list.append(entryRow(controller, entry, 0, { secondary: parentPath(entry.path) }));
+    if (state.results.length >= MAX_SEARCH_RESULTS) list.append(element("p", "tree-more", `只显示前 ${MAX_SEARCH_RESULTS} 条，请输入更具体的名字`));
+  }
 }
 
-export function renderTree(controller) {
-  const rootFiles = controller.state.filesByDirectory.get("");
-  const rootError = controller.state.directoryErrors.get("");
-  const view = element("section", "project-files-view");
-  view.append(toolbar(controller));
-  if (controller.state.actionError) view.append(errorNotice(controller.state.actionError));
-  if (controller.state.actionNotice) view.append(noticePanel(controller.state.actionNotice));
-  if (rootError && !rootFiles) {
-    view.append(errorPanel(rootError, () => { void controller.loadDirectory(""); }));
-    return view;
+function moveFocus(list, row, step) {
+  const rows = [...list.querySelectorAll("button.tree-row")];
+  rows[Math.min(Math.max(rows.indexOf(row) + step, 0), rows.length - 1)]?.focus();
+}
+
+function handleKey(controller, list, event) {
+  const row = event.target.closest?.("button.tree-row");
+  if (!row) return;
+  const { path } = row.dataset;
+  const isDirectory = row.dataset.directory === "true";
+  const expanded = row.getAttribute("aria-expanded") === "true";
+  const command = event.metaKey || event.ctrlKey;
+  const actions = {
+    ArrowDown: () => moveFocus(list, row, 1),
+    ArrowUp: () => moveFocus(list, row, -1),
+    ArrowRight: () => { if (isDirectory && !expanded) void controller.toggleDirectory(path); else moveFocus(list, row, 1); },
+    ArrowLeft: () => {
+      if (isDirectory && expanded) void controller.toggleDirectory(path);
+      else [...list.querySelectorAll("button.tree-row")].find((item) => item.dataset.path === parentPath(path))?.focus();
+    },
+    F2: () => void controller.startRename(path),
+    Delete: () => controller.askTrash(path, isDirectory),
+    Backspace: () => { if (event.metaKey) controller.askTrash(path, isDirectory); },
+  };
+  if (command && event.key.toLowerCase() === "c") {
+    event.preventDefault();
+    void controller.copyPath(path);
+  } else if (actions[event.key]) {
+    event.preventDefault();
+    actions[event.key]();
   }
-  if (!rootFiles && controller.state.loadingDirectories.has("")) {
-    view.append(loadingPanel());
-    return view;
-  }
-  if (!rootFiles?.length) {
-    view.append(emptyPanel(controller.contextKey ? "项目目录为空" : "尚未绑定工作区"));
-    return view;
-  }
-  const tree = element("div", "file-tree");
-  tree.setAttribute("aria-label", "项目文件");
-  tree.setAttribute("role", "tree");
-  for (const entry of rootFiles) tree.append(row(controller, entry, 0));
-  view.append(tree);
-  return view;
+}
+
+export function createTree(controller) {
+  const aside = element("aside", "tree-pane");
+  aside.setAttribute("aria-label", "文件树");
+
+  const head = element("div", "tree-head");
+  const title = actionButton("tree-title", "项目根目录", () => controller.collapseAll());
+  const titleName = element("strong", "");
+  title.append(icon("folderOpen"), titleName);
+  onContextMenu(title, controller, () => rootMenu(controller));
+  head.append(
+    title,
+    iconButton("tree-action", "新建文件", "filePlus", () => void controller.startCreate(targetDirectory(controller), false)),
+    iconButton("tree-action", "新建文件夹", "folderPlus", () => void controller.startCreate(targetDirectory(controller), true)),
+    iconButton("tree-action", "刷新", "refresh", () => void controller.refresh()),
+  );
+
+  const filter = element("label", "tree-filter");
+  const input = element("input", "");
+  input.type = "search";
+  input.placeholder = "筛选文件…";
+  input.setAttribute("aria-label", "筛选文件");
+  input.spellcheck = false;
+  input.addEventListener("input", () => controller.setQuery(input.value));
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && input.value) {
+      event.preventDefault();
+      controller.setQuery("");
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      list.querySelector("button.tree-row")?.focus();
+    } else if (event.key === "Enter" && !event.isComposing) {
+      list.querySelector("button.tree-row")?.click();
+    }
+  });
+  filter.append(icon("search", 14), input);
+
+  const list = element("div", "tree-list");
+  list.setAttribute("role", "tree");
+  list.setAttribute("aria-label", "项目文件");
+  list.addEventListener("keydown", (event) => handleKey(controller, list, event));
+  onContextMenu(list, controller, () => rootMenu(controller));
+  aside.append(head, filter, list);
+
+  return {
+    node: aside,
+    render() {
+      titleName.textContent = controller.rootName();
+      title.title = controller.state.folderPath;
+      const focused = list.contains(document.activeElement) ? document.activeElement.dataset.path : null;
+      const top = list.scrollTop;
+      const content = document.createDocumentFragment();
+      if (controller.state.query.trim()) appendResults(content, controller);
+      else appendDirectory(content, controller, "", 0);
+      list.replaceChildren(content);
+      list.scrollTop = top;
+      if (focused !== null) this.row(focused)?.focus({ preventScroll: true });
+    },
+    row(path) {
+      return [...list.querySelectorAll("button.tree-row")].find((item) => item.dataset.path === path) ?? null;
+    },
+    setFilter(value) {
+      if (input.value !== value) input.value = value;
+    },
+  };
+}
+
+// 新建按钮建在当前焦点所在的目录里。
+function targetDirectory(controller) {
+  const { focused, directories } = controller.state;
+  if (!focused) return "";
+  const parent = parentPath(focused);
+  const entry = directories.get(parent)?.find((item) => joinPath(parent, item.name) === focused);
+  return entry?.isDirectory && controller.state.expanded.has(focused) ? focused : parent;
 }
