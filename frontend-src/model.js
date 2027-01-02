@@ -7,8 +7,8 @@ const MEGABYTE = KILOBYTE * KILOBYTE;
 const IMAGE_EXTENSIONS = new Set(["bmp", "gif", "ico", "jpeg", "jpg", "png", "svg", "webp"]);
 const MARKDOWN_EXTENSIONS = new Set(["md", "markdown"]);
 // 与宿主 host.fs.open 的 default 允许的扩展名一致：只有这些才给“用默认程序打开”。
-const DOCUMENT_EXTENSIONS = new Set(("7z bmp csv doc docx gif gz har htm html ini jpeg jpg json log markdown md mov mp3 mp4 odp ods odt "
-  + "pcap pcapng pdf png ppt pptx rtf svg tar toml tsv txt wav webp xls xlsx xml yaml yml zip").split(" "));
+const DOCUMENT_EXTENSIONS = new Set(("7z bmp csv doc docx gif gz har ini jpeg jpg json log markdown md mov mp3 mp4 odp ods odt "
+  + "pcap pcapng pdf png ppt pptx rtf tar toml tsv txt wav webp xls xlsx xml yaml yml zip").split(" "));
 
 function text(value, label) {
   if (typeof value !== "string" || !value) throw new Error(`${label}格式无效`);

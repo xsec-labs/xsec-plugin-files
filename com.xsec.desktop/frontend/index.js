@@ -26,7 +26,7 @@ var KILOBYTE = 1024;
 var MEGABYTE = KILOBYTE * KILOBYTE;
 var IMAGE_EXTENSIONS = /* @__PURE__ */ new Set(["bmp", "gif", "ico", "jpeg", "jpg", "png", "svg", "webp"]);
 var MARKDOWN_EXTENSIONS = /* @__PURE__ */ new Set(["md", "markdown"]);
-var DOCUMENT_EXTENSIONS = new Set("7z bmp csv doc docx gif gz har htm html ini jpeg jpg json log markdown md mov mp3 mp4 odp ods odt pcap pcapng pdf png ppt pptx rtf svg tar toml tsv txt wav webp xls xlsx xml yaml yml zip".split(" "));
+var DOCUMENT_EXTENSIONS = new Set("7z bmp csv doc docx gif gz har ini jpeg jpg json log markdown md mov mp3 mp4 odp ods odt pcap pcapng pdf png ppt pptx rtf tar toml tsv txt wav webp xls xlsx xml yaml yml zip".split(" "));
 function text(value, label) {
   if (typeof value !== "string" || !value) throw new Error(`${label}格式无效`);
   return value;
