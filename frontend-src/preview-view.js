@@ -41,6 +41,10 @@ function commentEditor(controller, lineNumber, code) {
   return editor;
 }
 
+function truncatedNotice() {
+  return element("p", "code-truncated", `文件行数较多，仅显示前 ${MAX_PREVIEW_LINES.toLocaleString()} 行`);
+}
+
 function codeView(controller, path, content) {
   const { state } = controller;
   const table = element("div", `code${state.wrap ? " is-wrapped" : ""}`);
@@ -63,13 +67,14 @@ function codeView(controller, path, content) {
     if (state.commentLine === lineNumber) line.append(commentEditor(controller, lineNumber, code));
     table.append(line);
   });
-  if (preview.truncated) table.append(element("p", "code-truncated", `文件行数较多，仅显示前 ${MAX_PREVIEW_LINES.toLocaleString()} 行`));
+  if (preview.truncated) table.append(truncatedNotice());
   return table;
 }
 
 function markdownView(controller, path, content) {
   const directory = parentPath(path);
-  return renderMarkdown(content, {
+  const preview = previewLines(content);
+  const article = renderMarkdown(preview.lines.join("\n"), {
     link(destination) {
       if (/^[a-z][a-z0-9+.-]*:/i.test(destination)) {
         void controller.copy(destination, "链接");
@@ -87,6 +92,8 @@ function markdownView(controller, path, content) {
       );
     },
   });
+  if (preview.truncated) article.append(truncatedNotice());
+  return article;
 }
 
 function imageView(path, source) {

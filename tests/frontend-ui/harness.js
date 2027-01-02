@@ -309,6 +309,29 @@ async function runReport(testCase) {
   await waitFor("回到报告", () => root.querySelector(".markdown table"));
 }
 
+// 预览的文件可能来自测试目标：让正则长时间回溯的内容不能卡住页面。回溯时这里要几十秒到几分钟。
+async function runHostileMarkdown(testCase) {
+  const { root, files } = await mount(testCase);
+  files.set("reports/hostile.md", [
+    "## 用 C# 写的 PoC ##",
+    `# a${" ".repeat(20_000)}b`,
+    "[a](".repeat(20_000),
+    "[".repeat(100_000),
+    `|${" ".repeat(100_000)}x`,
+    ...Array.from({ length: 30 }, () => "[a](".repeat(900)),
+    ...Array.from({ length: 30 }, () => "[".repeat(3_900)),
+    ...Array.from({ length: 30 }, () => `[a](${" ".repeat(3_900)}`),
+    "[带标题的链接](<notes.md> \"标题\")",
+  ].join("\n"));
+  const started = performance.now();
+  await openFile(root, "reports/hostile.md");
+  await waitFor("Markdown", () => root.querySelector(".markdown h2"));
+  const elapsed = performance.now() - started;
+  expect(elapsed < 10_000, `渲染用了 ${Math.round(elapsed)} 毫秒`);
+  expectEqual(root.querySelector(".markdown h2").textContent, "用 C# 写的 PoC", "标题");
+  expect([...root.querySelectorAll(".md-link")].some((item) => item.textContent === "带标题的链接" && item.title === "notes.md"), "链接没有解析");
+}
+
 async function runCopyAndOpen(testCase) {
   const { root, log, saved } = await mount(testCase);
   await openFile(root, "src/app.js");
@@ -481,7 +504,7 @@ async function runWidth(testCase) {
 }
 
 const RUNNERS = {
-  overview: runOverview, menu: runMenu, report: runReport, copy: runCopyAndOpen, rename: runRename, create: runCreateAndTrash,
+  overview: runOverview, menu: runMenu, report: runReport, hostile: runHostileMarkdown, copy: runCopyAndOpen, rename: runRename, create: runCreateAndTrash,
   search: runSearchAndFind, tabs: runTabs, failures: runFailures, comment: runComment, width: runWidth, font: runWidth, fallback: runWidth,
 };
 
@@ -494,7 +517,7 @@ for (const scheme of ["light", "dark"]) {
   add("comment", scheme, 760, "comment");
   add("overview", scheme, 420, "narrow");
 }
-for (const kind of ["copy", "rename", "create", "search", "tabs", "failures", "comment"]) {
+for (const kind of ["hostile", "copy", "rename", "create", "search", "tabs", "failures", "comment"]) {
   add(kind, "light", 900);
 }
 for (const kind of ["rename", "create", "menu"]) add(kind, "dark", 360);

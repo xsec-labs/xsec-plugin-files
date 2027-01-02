@@ -671,15 +671,27 @@ function highlightInto(target, line, pattern) {
 
 // frontend-src/markdown.js
 var FENCE = /^\s{0,3}(```+|~~~+)\s*([\w+#.-]*)/;
-var HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
+var HEADING = /^(#{1,6})\s+(.*)$/;
 var RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 var LIST_ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 var QUOTE = /^\s{0,3}>\s?(.*)$/;
 var TABLE_DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
-var INLINE = /(`+)([\s\S]*?)\1|!\[([^\]]*)\]\(\s*<?([^)\s>]*)>?[^)]*\)|\[((?:[^\]\\]|\\.)*)\]\(\s*<?([^)\s>]*)>?[^)]*\)|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|~~([\s\S]+?)~~|\*([^*\s][^*]*?)\*|\b_([^_]+?)_\b|(https?:\/\/[^\s<>()"'`，。；）]+)|\\([\\`*_{}[\]()#+\-.!|>~])/g;
+var INLINE = /(`+)([\s\S]*?)\1|!\[([^\[\]]*)\]\(\s*(?!\s)<?([^)\s>]*)(?:[\s>][^)]*)?\)|\[((?:[^\[\]\\]|\\.)*)\]\(\s*(?!\s)<?([^)\s>]*)(?:[\s>][^)]*)?\)|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|~~([\s\S]+?)~~|\*([^*\s][^*]*?)\*|\b_([^_]+?)_\b|(https?:\/\/[^\s<>()"'`，。；）]+)|\\([\\`*_{}[\]()#+\-.!|>~])/g;
 var MAX_DEPTH = 8;
+var MAX_PARSED_LINE = 4e3;
 var FENCE_LANGUAGES = { bash: "sh", shell: "sh", console: "sh", python: "py", javascript: "js", typescript: "ts", golang: "go", yml: "yaml" };
+var parse = (pattern, line) => line.length > MAX_PARSED_LINE ? null : pattern.exec(line);
+function headingText(body) {
+  const text2 = body.trimEnd();
+  let end = text2.length;
+  while (end && text2[end - 1] === "#") end -= 1;
+  return end && !/\s/.test(text2[end - 1]) ? text2 : text2.slice(0, end).trimEnd();
+}
 function inline(target, text2, hooks, depth = 0) {
+  if (text2.length > MAX_PARSED_LINE) {
+    target.append(text2);
+    return;
+  }
   let last = 0;
   const pattern = new RegExp(INLINE.source, "g");
   for (let match = pattern.exec(text2); match; match = pattern.exec(text2)) {
@@ -722,7 +734,7 @@ function cells(line) {
   return line.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map((cell) => cell.trim());
 }
 function startsBlock(line, next) {
-  return FENCE.test(line) || HEADING.test(line) || RULE.test(line) || LIST_ITEM.test(line) || QUOTE.test(line) || line.includes("|") && next !== void 0 && next.includes("-") && TABLE_DIVIDER.test(next);
+  return [FENCE, HEADING, RULE, LIST_ITEM, QUOTE].some((pattern) => parse(pattern, line)) || line.includes("|") && next !== void 0 && next.includes("-") && Boolean(parse(TABLE_DIVIDER, next));
 }
 function codeBlock(language, lines) {
   const pre = element("pre", "md-pre");
@@ -737,17 +749,17 @@ function codeBlock(language, lines) {
   return pre;
 }
 function list(lines, index, indent, hooks, depth) {
-  const first = LIST_ITEM.exec(lines[index]);
+  const first = parse(LIST_ITEM, lines[index]);
   const ordered = /\d/.test(first[2]);
   const node = element(ordered ? "ol" : "ul");
   if (ordered) node.start = Number.parseInt(first[2], 10);
   let item = null;
   while (index < lines.length) {
-    const match = LIST_ITEM.exec(lines[index]);
-    if (match && match[1].length === indent) {
-      if (/\d/.test(match[2]) !== ordered) break;
+    const entry = parse(LIST_ITEM, lines[index]);
+    if (entry && entry[1].length === indent) {
+      if (/\d/.test(entry[2]) !== ordered) break;
       item = element("li");
-      let body = match[3];
+      let body = entry[3];
       const task = /^\[([ xX])\]\s+/.exec(body);
       if (task) {
         const box = element("input");
@@ -761,12 +773,12 @@ function list(lines, index, indent, hooks, depth) {
       inline(item, body, hooks);
       node.append(item);
       index += 1;
-    } else if (match && match[1].length > indent && item && depth < MAX_DEPTH) {
-      const child = list(lines, index, match[1].length, hooks, depth + 1);
+    } else if (entry && entry[1].length > indent && item && depth < MAX_DEPTH) {
+      const child = list(lines, index, entry[1].length, hooks, depth + 1);
       item.append(child.node);
       index = child.index;
-    } else if (!match && item && lines[index].trim() && lines[index].search(/\S/) > indent) {
-      const fence = FENCE.exec(lines[index].trim());
+    } else if (!entry && item && lines[index].trim() && lines[index].search(/\S/) > indent) {
+      const fence = parse(FENCE, lines[index].trim());
       if (fence) {
         const body = [];
         const pad = lines[index].search(/\S/);
@@ -778,7 +790,7 @@ function list(lines, index, indent, hooks, depth) {
         inline(item, lines[index].trim(), hooks);
         index += 1;
       }
-    } else if (!lines[index].trim() && LIST_ITEM.exec(lines[index + 1] ?? "")?.[1].length >= indent) {
+    } else if (!lines[index].trim() && parse(LIST_ITEM, lines[index + 1] ?? "")?.[1].length >= indent) {
       index += 1;
     } else break;
   }
@@ -792,8 +804,8 @@ function blocks(target, lines, hooks, depth) {
       index += 1;
       continue;
     }
-    const fence = FENCE.exec(line);
-    const heading = HEADING.exec(line);
+    const fence = parse(FENCE, line);
+    const heading = parse(HEADING, line);
     if (fence) {
       const body = [];
       for (index += 1; index < lines.length && !lines[index].trim().startsWith(fence[1]); index += 1) body.push(lines[index]);
@@ -801,23 +813,26 @@ function blocks(target, lines, hooks, depth) {
       target.append(codeBlock(fence[2], body));
     } else if (heading) {
       const node = element(`h${heading[1].length}`);
-      inline(node, heading[2], hooks);
+      inline(node, headingText(heading[2]), hooks);
       target.append(node);
       index += 1;
-    } else if (RULE.test(line)) {
+    } else if (parse(RULE, line)) {
       target.append(element("hr"));
       index += 1;
-    } else if (QUOTE.test(line) && depth < MAX_DEPTH) {
+    } else if (parse(QUOTE, line) && depth < MAX_DEPTH) {
       const body = [];
-      for (; index < lines.length && QUOTE.test(lines[index]); index += 1) body.push(QUOTE.exec(lines[index])[1]);
+      for (let quoted = parse(QUOTE, line); quoted; quoted = parse(QUOTE, lines[index] ?? "")) {
+        body.push(quoted[1]);
+        index += 1;
+      }
       const quote = element("blockquote");
       blocks(quote, body, hooks, depth + 1);
       target.append(quote);
-    } else if (LIST_ITEM.test(line)) {
-      const result = list(lines, index, LIST_ITEM.exec(line)[1].length, hooks, depth);
+    } else if (parse(LIST_ITEM, line)) {
+      const result = list(lines, index, parse(LIST_ITEM, line)[1].length, hooks, depth);
       target.append(result.node);
       index = result.index;
-    } else if (line.includes("|") && (lines[index + 1] ?? "").includes("-") && TABLE_DIVIDER.test(lines[index + 1])) {
+    } else if (line.includes("|") && (lines[index + 1] ?? "").includes("-") && parse(TABLE_DIVIDER, lines[index + 1])) {
       const table = element("table");
       const head = element("tr");
       for (const cell of cells(line)) {
@@ -914,6 +929,9 @@ function commentEditor(controller, lineNumber, code) {
   });
   return editor;
 }
+function truncatedNotice() {
+  return element("p", "code-truncated", `文件行数较多，仅显示前 ${MAX_PREVIEW_LINES.toLocaleString()} 行`);
+}
 function codeView(controller, path, content) {
   const { state } = controller;
   const table = element("div", `code${state.wrap ? " is-wrapped" : ""}`);
@@ -936,12 +954,13 @@ function codeView(controller, path, content) {
     if (state.commentLine === lineNumber) line.append(commentEditor(controller, lineNumber, code));
     table.append(line);
   });
-  if (preview.truncated) table.append(element("p", "code-truncated", `文件行数较多，仅显示前 ${MAX_PREVIEW_LINES.toLocaleString()} 行`));
+  if (preview.truncated) table.append(truncatedNotice());
   return table;
 }
 function markdownView(controller, path, content) {
   const directory = parentPath(path);
-  return renderMarkdown(content, {
+  const preview = previewLines(content);
+  const article = renderMarkdown(preview.lines.join("\n"), {
     link(destination) {
       if (/^[a-z][a-z0-9+.-]*:/i.test(destination)) {
         void controller.copy(destination, "链接");
@@ -963,6 +982,8 @@ function markdownView(controller, path, content) {
       );
     }
   });
+  if (preview.truncated) article.append(truncatedNotice());
+  return article;
 }
 function imageView(path, source) {
   const view = element("div", "image-view");
