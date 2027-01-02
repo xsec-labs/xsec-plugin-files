@@ -322,6 +322,10 @@ async function runHostileMarkdown(testCase) {
     ...Array.from({ length: 30 }, () => "[".repeat(3_900)),
     ...Array.from({ length: 30 }, () => `[a](${" ".repeat(3_900)}`),
     "[带标题的链接](<notes.md> \"标题\")",
+    "",
+    `# 超长标题行 ${"a".repeat(5_000)}`,
+    "",
+    `超长段落行 **不加粗** ${"a".repeat(5_000)}`,
   ].join("\n"));
   const started = performance.now();
   await openFile(root, "reports/hostile.md");
@@ -330,6 +334,9 @@ async function runHostileMarkdown(testCase) {
   expect(elapsed < 10_000, `渲染用了 ${Math.round(elapsed)} 毫秒`);
   expectEqual(root.querySelector(".markdown h2").textContent, "用 C# 写的 PoC", "标题");
   expect([...root.querySelectorAll(".md-link")].some((item) => item.textContent === "带标题的链接" && item.title === "notes.md"), "链接没有解析");
+  const paragraphs = [...root.querySelectorAll(".markdown p")].map((item) => item.textContent);
+  expect(paragraphs.some((text) => text.includes("# 超长标题行")), "超长的行不应解析为标题");
+  expect(paragraphs.some((text) => text.includes("超长段落行 **不加粗**")), "超长的行不应做行内解析");
 }
 
 async function runCopyAndOpen(testCase) {
