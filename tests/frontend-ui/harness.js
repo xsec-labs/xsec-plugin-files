@@ -1,16 +1,14 @@
-// 项目文件前端的浏览器检查。挂载真实的 frontend/index.js，宿主用假的文件与会话数据代替。
+// 项目文件前端的浏览器检查。挂载真实的 frontend/index.js，宿主用一个内存里的假项目代替。
 // run.mjs 读取 window.filesFrontendTests.ready 得到用例列表，逐个设置配色与视口宽度后调用 run(name)。
-// 每个用例结束时界面停在要截图的状态：文件树，或打开了行评论的预览。
+// 带 shot 的用例结束时界面停在要截图的状态。
 let plugin = null;
-// 经典滚动条（约 15px）：插件的 scrollbar-width: thin 在不支持它的引擎里不生效（如 WebKitGTK），这里模拟那种情形。
-const classicScrollbars = document.createElement("style");
-classicScrollbars.textContent = "html { scrollbar-width: auto !important; }";
-document.head.append(classicScrollbars);
 const ready = import("/frontend/index.js").then((module) => {
   plugin = module;
 });
 
-const LONG_NAME = `项目资料-${"segment-".repeat(24)}设计说明-final.md`;
+const FOLDER = "/Users/demo/Projects/demo-site";
+const PROJECT_NAME = "示例项目";
+const LONG_NAME = `项目资料-${"segment-".repeat(16)}设计说明-final.txt`;
 const SAMPLE_LINES = [
   "// 计算订单金额",
   "export function total(items) {",
@@ -22,20 +20,42 @@ const SAMPLE_LINES = [
   "}",
   "",
   'export const DEFAULT_CURRENCY = "CNY";',
-  // 200 行，让预览撑出页面纵向滚动条；窄屏的行评论编辑框宽度要在有滚动条时也不超出视口。
-  ...Array.from({ length: 190 }, (_, index) => `const value${index + 11} = ${index + 11};`),
+  `export const NOTE = "${"很长的一行，用来检查换行。".repeat(12)}";`,
+  ...Array.from({ length: 80 }, (_, index) => `const value${index + 12} = ${index + 12};`),
 ];
+const README = [
+  "# 安全测试报告",
+  "",
+  "本次测试覆盖 **登录**、**订单** 两个模块，详见 [测试记录](notes.md)。",
+  "",
+  "| 编号 | 问题 | 等级 |",
+  "| --- | --- | --- |",
+  "| 1 | 订单金额可被篡改 | 高 |",
+  "| 2 | 登录缺少频率限制 | 中 |",
+  "",
+  "- [x] 复现问题",
+  "- [ ] 复测",
+  "",
+  "```js",
+  "const total = price * quantity;",
+  "```",
+  "",
+  "![流程图](assets/flow.png)",
+  "<script>window.injected = true</script>",
+].join("\n");
+const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const COMMENT_LINE = 5;
 const COMMENT_TEXT = "这里需要处理空值";
-const FILES = {
-  "": [
-    { name: "src", path: "src", is_dir: true, size: 0 },
-    { name: LONG_NAME, path: LONG_NAME, is_dir: false, size: 48128 },
-    { name: "README.md", path: "README.md", is_dir: false, size: 812 },
-  ],
-  src: [{ name: "app.js", path: "src/app.js", is_dir: false, size: 1536 }],
-};
-const CONTEXT = { surface: { bindingRevision: "rev-1" }, workspace: { canAddComposerReference: true } };
+
+// 假项目：路径 → 内容；null 表示目录。
+function fixture() {
+  return new Map([
+    ["assets", null], ["assets/flow.png", "png"],
+    ["reports", null], ["reports/安全测试报告.md", README], ["reports/notes.md", "# 测试记录\n"], ["reports/broken.bin", undefined],
+    ["src", null], ["src/app.js", SAMPLE_LINES.join("\n")], ["src/run.sh", "#!/bin/sh\necho ok\n"],
+    [".gitignore", "node_modules/\n"], [LONG_NAME, "长文件名\n"], ["package.json", '{\n  "name": "demo",\n  "version": "1.0.0"\n}\n'],
+  ]);
+}
 
 // Desktop 推送的 --xsec-* 主题变量（go/internal/app/webplugins.go 的 themeVars）。亮、暗两套取自 Desktop 的默认配色，
 // 强调色是测试值。
@@ -55,64 +75,76 @@ const HOST_TOKENS = {
     "radius-lg": "12px", "font-size-base": "14px", "font-scale": "1.000",
   },
 };
+const SURFACE = { light: "rgb(255, 255, 255)", dark: "rgb(25, 25, 28)" };
 
-// 期望的颜色，写成 getComputedStyle 返回的 rgb() 形式。
-const EXPECTED = {
-  light: { surface: "rgb(255, 255, 255)", text: "rgb(24, 24, 27)", primaryFill: "rgb(24, 24, 27)", primaryText: "rgb(255, 255, 255)" },
-  dark: { surface: "rgb(25, 25, 28)", text: "rgb(244, 244, 245)", primaryFill: "rgb(244, 244, 245)", primaryText: "rgb(24, 24, 27)" },
-};
+const CONTEXT = { workspace: { canAddComposerReference: true, binding: { projectId: "p1" } } };
 
-// 配色 × 宽度（1440 / 880 / 560 / 320）各测文件树和预览；再加字号缩放、未推送主题和提交行评论。
-const cases = [];
-for (const scheme of ["light", "dark"]) {
-  for (const width of [1440, 880, 560, 320]) {
-    cases.push({ name: `${scheme} ${width}px 文件树`, kind: "tree", scheme, width, shot: "tree" });
-    cases.push({ name: `${scheme} ${width}px 预览与行评论`, kind: "preview", scheme, width, shot: "preview" });
-  }
-}
-cases.push({ name: "light 320px 字号放大 1.25 倍", kind: "font", scheme: "light", width: 320, shot: null });
-cases.push({ name: "dark 560px 宿主未推送主题", kind: "fallback", scheme: "dark", width: 560, shot: null });
-cases.push({ name: "light 1440px 提交行评论", kind: "submit", scheme: "light", width: 1440, shot: null });
+const baseName = (path) => path.slice(path.lastIndexOf("/") + 1);
+const parentPath = (path) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+const joinPath = (directory, name) => (directory ? `${directory}/${name}` : name);
 
-let mounted = null;
-
-function tokensFor(testCase) {
-  if (testCase.kind === "fallback") return {};
-  return { ...HOST_TOKENS[testCase.scheme], ...(testCase.kind === "font" ? { "font-scale": "1.250" } : {}) };
-}
-
-// 假宿主：记录每一次调用，文件列表与文件内容按固定夹具返回。
-function createHost(log) {
+// 假宿主：记录每一次调用，文件操作改内存里的项目。
+function createHost(files, log, saved) {
+  const meta = (path) => ({ name: baseName(path), path, is_dir: files.get(path) === null, size: files.get(path)?.length ?? 0 });
+  const move = (from, to) => {
+    for (const [path, content] of [...files]) {
+      if (path !== from && !path.startsWith(`${from}/`)) continue;
+      files.delete(path);
+      if (to !== null) files.set(`${to}${path.slice(from.length)}`, content);
+    }
+  };
+  const handlers = {
+    "host.project.list": () => [{ id: "p1", name: PROJECT_NAME }],
+    "host.fs.list": ({ path }) => ({
+      folder_path: FOLDER,
+      files: [...files.keys()].filter((item) => parentPath(item) === path).map(meta)
+        .sort((a, b) => Number(b.is_dir) - Number(a.is_dir) || a.name.localeCompare(b.name)),
+    }),
+    "host.fs.read": ({ path }) => {
+      if (typeof files.get(path) !== "string") throw new Error("文件不是 UTF-8 文本");
+      return { content: files.get(path) };
+    },
+    "host.fs.readImage": () => ({ mimeType: "image/png", data: PIXEL }),
+    "host.fs.search": ({ query }) => ({
+      entries: [...files.keys()].filter((path) => baseName(path).toLowerCase().includes(query.toLowerCase()))
+        .map((path) => ({ relativePath: path, name: baseName(path), isDirectory: files.get(path) === null, size: 1 })),
+    }),
+    "host.fs.create": ({ path, isDirectory }) => {
+      if (files.has(path)) throw new Error("同名文件已经存在");
+      files.set(path, isDirectory ? null : "");
+      return { path, name: baseName(path), isDirectory };
+    },
+    "host.fs.rename": ({ path, newName }) => {
+      const to = joinPath(parentPath(path), newName);
+      if (files.has(to)) throw new Error("同名文件已经存在");
+      move(path, to);
+      return { path: to, name: newName };
+    },
+    "host.fs.trash": ({ path }) => { move(path, null); return {}; },
+    "host.fs.openers": () => ({
+      platform: "darwin",
+      editors: [{ id: "vscode", name: "VS Code", folders: true }, { id: "text", name: "文本编辑", folders: false }],
+    }),
+    "host.fs.open": () => ({}),
+    "host.clipboard.writeText": () => ({}),
+    "host.workspace.composer.insert": () => ({}),
+  };
   return {
-    apiVersion: "1.4",
+    apiVersion: "2.7.0",
+    getState: () => saved.value,
+    setState: (value) => { saved.value = value; },
     request(method, params = {}) {
       log.push({ method, params });
-      if (method === "host.fs.list") return Promise.resolve({ files: FILES[params.path ?? ""] ?? [] });
-      if (method === "host.fs.read") return Promise.resolve({ content: SAMPLE_LINES.join("\n") });
-      if (method === "host.workspace.composer.insert") {
-        return Promise.resolve({});
-      }
-      return Promise.reject(new Error(`未预期的宿主方法：${method}`));
+      const handler = handlers[method];
+      if (!handler) return Promise.reject(new Error(`未预期的宿主方法：${method}`));
+      return new Promise((resolve) => resolve(handler(params)));
     },
   };
 }
 
-async function mount(testCase) {
-  mounted?.instance.dispose();
-  const style = document.documentElement.style;
-  style.cssText = "";
-  for (const [name, value] of Object.entries(tokensFor(testCase))) style.setProperty(`--xsec-${name}`, value);
-  const log = [];
-  const root = document.createElement("div");
-  root.setAttribute("data-xsec-plugin-root", "");
-  document.body.replaceChildren(root);
-  const instance = plugin.activate(createHost(log));
-  mounted = { instance, root, log };
-  await instance.mount(root, CONTEXT);
-  return mounted;
-}
+// ---- 断言与操作 ----
 
-function waitFor(description, probe, timeout = 5000) {
+function waitFor(description, probe, timeout = 10_000) {
   const deadline = performance.now() + timeout;
   return new Promise((resolve, reject) => {
     const tick = () => {
@@ -133,164 +165,342 @@ function expectEqual(actual, expected, label) {
   expect(actual === expected, `${label}：期望 ${expected}，实际 ${actual}`);
 }
 
-function expectFound(element, what) {
-  expect(element, `页面上没有：${what}`);
-  return element;
+const visible = (element) => Boolean(element) && element.getClientRects().length > 0;
+const find = (root, selector, label) => [...root.querySelectorAll(selector)].find((item) => item.getAttribute("aria-label") === label && visible(item)) ?? null;
+
+function need(root, selector, label) {
+  const found = label === undefined ? root.querySelector(selector) : find(root, selector, label);
+  expect(found, `页面上没有：${label ?? selector}`);
+  return found;
 }
 
-function findByLabel(root, selector, label) {
-  return [...root.querySelectorAll(selector)].find((element) => element.getAttribute("aria-label") === label) ?? null;
+const click = (root, label, selector = "button") => need(root, selector, label).click();
+const row = (root, path) => [...root.querySelectorAll("button.tree-row")].find((item) => item.dataset.path === path) ?? null;
+const waitRow = (root, path) => waitFor(`文件树里的 ${path}`, () => row(root, path));
+
+function key(element, name, options = {}) {
+  element.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...options }));
 }
 
-function requireByLabel(root, selector, label) {
-  return expectFound(findByLabel(root, selector, label), label);
+function type(input, value) {
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-function requireElement(root, selector) {
-  return expectFound(root.querySelector(selector), selector);
-}
-
-function viewportWidth() {
-  return document.documentElement.clientWidth;
-}
-
-function expectInsideViewport(element, label) {
+function contextMenu(element) {
   const rect = element.getBoundingClientRect();
-  expect(
-    rect.left >= -0.5 && rect.right <= viewportWidth() + 0.5,
-    `${label}超出视口：左 ${rect.left.toFixed(1)}，右 ${rect.right.toFixed(1)}，视口宽 ${viewportWidth()}`,
-  );
+  element.dispatchEvent(new MouseEvent("contextmenu", {
+    bubbles: true, cancelable: true, clientX: rect.left + Math.min(rect.width / 2, 80), clientY: rect.top + rect.height / 2,
+  }));
 }
 
-function expectNoPageOverflow() {
-  const { scrollWidth, clientWidth } = document.documentElement;
-  expect(scrollWidth <= clientWidth, `页面横向溢出：scrollWidth ${scrollWidth}，clientWidth ${clientWidth}`);
+async function menu(root) {
+  const node = await waitFor("菜单", () => root.querySelector(".menu.is-placed"));
+  const rect = node.getBoundingClientRect();
+  expect(rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight, "菜单超出视口");
+  return node;
 }
 
-function expectRootColors(scheme) {
-  const style = getComputedStyle(document.documentElement);
-  expectEqual(style.backgroundColor, EXPECTED[scheme].surface, "页面底色");
-  expectEqual(style.color, EXPECTED[scheme].text, "正文颜色");
+const menuLabels = (node) => [...node.querySelectorAll(".menu-label")].map((item) => item.textContent);
+const choose = (node, label) => need(node, "button.menu-item", label).click();
+
+const calls = (log, method) => log.filter((item) => item.method === method).map((item) => item.params);
+
+async function called(log, method, expected) {
+  await waitFor(`调用 ${method}`, () => calls(log, method).some((params) => JSON.stringify(params) === JSON.stringify(expected)))
+    .catch(() => {
+      throw new Error(`${method} 没有以 ${JSON.stringify(expected)} 调用，实际 ${JSON.stringify(calls(log, method))}`);
+    });
 }
 
-// 文件树的版面：长文件名要被省略，大小和添加按钮仍在同一行里，行高不变，标题不被挤压。
-function checkTreeLayout(root) {
-  expectNoPageOverflow();
-  const title = requireElement(root, ".project-files-toolbar strong");
-  expectEqual(title.textContent, "项目文件", "工具栏标题");
-  expect(
-    title.scrollWidth <= title.clientWidth && title.scrollHeight <= title.clientHeight,
-    "工具栏标题被挤压或换行",
-  );
-  const row = requireByLabel(root, ".file-tree-main-action", `打开 ${LONG_NAME}`).closest(".file-tree-row");
-  const rowRect = row.getBoundingClientRect();
-  const name = requireElement(row, ".file-tree-name");
-  const metadata = requireElement(row, ".file-tree-metadata");
-  const add = requireElement(row, ".file-tree-add-action");
-  expect(rowRect.height <= 33, `长文件名的行高 ${rowRect.height.toFixed(1)}px 超过 32px`);
-  expect(name.scrollWidth > name.clientWidth, "长文件名没有被省略");
-  expectEqual(metadata.textContent, "47 KB", "文件大小");
-  const nameRect = name.getBoundingClientRect();
-  const metadataRect = metadata.getBoundingClientRect();
-  const addRect = add.getBoundingClientRect();
-  expect(nameRect.right <= metadataRect.left + 0.5, "长文件名挤到了文件大小上");
-  expect(metadataRect.right <= addRect.left + 0.5, "文件大小挤到了添加按钮上");
-  expect(
-    addRect.width >= 24 && addRect.right <= rowRect.right + 0.5,
-    `添加按钮被挤出文件行（宽 ${addRect.width.toFixed(1)}px）`,
-  );
-  return row;
+function expectLayout(root) {
+  const { scrollWidth, clientWidth, scrollHeight, clientHeight } = document.documentElement;
+  expect(scrollWidth <= clientWidth, `页面横向溢出：${scrollWidth} > ${clientWidth}`);
+  expect(scrollHeight <= clientHeight, `页面纵向溢出：${scrollHeight} > ${clientHeight}`);
+  for (const button of root.querySelectorAll(".bar-actions button")) {
+    if (!visible(button)) continue;
+    const rect = button.getBoundingClientRect();
+    expect(rect.left >= 0 && rect.right <= innerWidth + 0.5, `路径栏按钮超出视口：${button.getAttribute("aria-label")}`);
+  }
 }
 
-function waitForPreview(root) {
-  return waitFor("预览加载", () => root.querySelectorAll(".file-line-comment-trigger").length === SAMPLE_LINES.length);
+// ---- 挂载 ----
+
+let mounted = null;
+
+async function mount(testCase) {
+  mounted?.instance.dispose();
+  const style = document.documentElement.style;
+  style.cssText = "";
+  const tokens = testCase.kind === "fallback" ? {} : { ...HOST_TOKENS[testCase.scheme], ...(testCase.kind === "font" ? { "font-scale": "1.250" } : {}) };
+  for (const [name, value] of Object.entries(tokens)) style.setProperty(`--xsec-${name}`, value);
+  const files = fixture();
+  const log = [];
+  const saved = { value: undefined };
+  const root = document.createElement("div");
+  root.setAttribute("data-xsec-plugin-root", "");
+  document.body.replaceChildren(root);
+  const host = createHost(files, log, saved);
+  const instance = plugin.activate(host);
+  mounted = { instance, root, log, files, host, saved };
+  await instance.mount(root, CONTEXT);
+  await waitRow(root, "src");
+  return mounted;
 }
 
-async function openTree(testCase) {
-  const current = await mount(testCase);
-  await waitFor("文件树加载", () => current.root.querySelector('[role="tree"]'));
-  return current;
+const isNarrow = () => innerWidth < 600;
+
+async function openFile(root, path) {
+  if (isNarrow() && !visible(row(root, "src"))) click(root, "显示或隐藏文件树");
+  const parts = path.split("/");
+  for (let depth = 1; depth < parts.length; depth += 1) {
+    const directory = parts.slice(0, depth).join("/");
+    const node = await waitRow(root, directory);
+    if (node.getAttribute("aria-expanded") !== "true") node.click();
+  }
+  (await waitRow(root, path)).click();
+  await waitFor(`打开 ${path}`, () => root.querySelector(".preview-body > :not(.ui-skeleton):not(.ui-empty), .preview-body > .ui-empty button"));
 }
 
-async function runTree(testCase) {
-  const { root } = await openTree(testCase);
-  requireByLabel(root, ".file-tree-main-action", "展开 src").click();
-  await waitFor("展开 src 后的文件", () => findByLabel(root, ".file-tree-main-action", "打开 app.js"));
-  const row = checkTreeLayout(root);
-  expectRootColors(testCase.scheme);
-  const rect = row.getBoundingClientRect();
-  return { hover: { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } };
+// ---- 用例 ----
+
+// 截图用例：展开目录、打开一个代码文件和一个 Markdown 报告。
+async function runOverview(testCase) {
+  const { root } = await mount(testCase);
+  await openFile(root, "src/app.js");
+  expectLayout(root);
+  expectEqual([...root.querySelectorAll(".crumb")].map((item) => item.textContent).join("/"), `${PROJECT_NAME}/src/app.js`, "路径栏");
+  expect(root.querySelector(".tok-keyword"), "代码没有高亮");
+  expectEqual(getComputedStyle(document.documentElement).backgroundColor, SURFACE[testCase.scheme], "页面底色");
+  const treeVisible = visible(root.querySelector(".tree-pane"));
+  expectEqual(treeVisible, !isNarrow(), "打开文件后文件树是否可见");
 }
 
-async function runFont(testCase) {
-  const { root } = await openTree(testCase);
-  expectEqual(getComputedStyle(document.documentElement).fontSize, "17.5px", "根字号（字体缩放 1.25）");
-  checkTreeLayout(root);
+async function runMenu(testCase) {
+  const { root } = await mount(testCase);
+  await openFile(root, "src/app.js");
+  if (isNarrow()) click(root, "显示或隐藏文件树");
+  contextMenu(await waitRow(root, "src/app.js"));
+  const node = await menu(root);
+  const labels = menuLabels(node);
+  for (const label of ["打开", "用默认程序打开", "用 VS Code 打开", "在访达中显示", "添加到会话", "复制路径", "复制相对路径", "复制名称", "重命名", "移到废纸篓"]) {
+    // .js 不在默认程序的扩展名里。
+    if (label === "用默认程序打开") expect(!labels.includes(label), "脚本文件不应提供“用默认程序打开”");
+    else expect(labels.includes(label), `右键菜单缺少“${label}”：${labels}`);
+  }
 }
 
-async function runFallback(testCase) {
-  const { root } = await openTree(testCase);
-  expectEqual(getComputedStyle(document.documentElement).fontSize, "14px", "未推送字号时的根字号");
-  checkTreeLayout(root);
-  expectRootColors(testCase.scheme);
+async function runReport(testCase) {
+  const { root, log } = await mount(testCase);
+  await openFile(root, "reports/安全测试报告.md");
+  await waitFor("Markdown", () => root.querySelector(".markdown h1"));
+  expectLayout(root);
+  expect(!window.injected && !root.querySelector(".markdown script"), "Markdown 里的脚本被执行或插入");
+  expect(root.querySelector(".markdown table td"), "表格没有渲染");
+  await waitFor("图片", () => root.querySelector(".markdown img")?.src.startsWith("data:image/png"));
+  await called(log, "host.fs.readImage", { path: "reports/assets/flow.png" });
+  click(root, "查看源码");
+  await waitFor("源码视图", () => root.querySelector(".code"));
+  click(root, "查看渲染效果");
+  await waitFor("渲染视图", () => root.querySelector(".markdown"));
+  [...root.querySelectorAll(".md-link")].find((item) => item.textContent === "测试记录").click();
+  await waitFor("链接打开的页签", () => find(root, "button", "页签 notes.md"));
+  click(root, "页签 安全测试报告.md");
+  await waitFor("回到报告", () => root.querySelector(".markdown table"));
 }
 
-// 预览：长文件名的标题与两个按钮同行且不重叠，行评论编辑框留在视口内，提交按钮按配色显示。
-// 用例结束时编辑框保持打开，供截图。
-async function runPreview(testCase) {
-  const { root } = await openTree(testCase);
-  requireByLabel(root, ".file-tree-main-action", `打开 ${LONG_NAME}`).click();
-  await waitForPreview(root);
-  expectNoPageOverflow();
-  expect(window.innerWidth > document.documentElement.clientWidth, "预览没有纵向滚动条，窄屏的滚动条情形没有被覆盖");
-  const title = requireElement(root, ".project-file-title strong");
-  const back = requireByLabel(root, "button", "返回项目文件树");
-  const composer = requireByLabel(root, "button", `添加 ${LONG_NAME} 到会话`);
-  expectInsideViewport(back, "返回按钮");
-  expectInsideViewport(composer, "添加到会话按钮");
-  expect(title.scrollWidth > title.clientWidth, "预览里的长文件名没有被省略");
-  expect(title.getBoundingClientRect().width >= 40, "预览标题被挤压");
-  expect(
-    title.getBoundingClientRect().right <= composer.getBoundingClientRect().left + 0.5,
-    "预览标题与添加按钮重叠",
-  );
-  requireByLabel(root, "button", `评论第 ${COMMENT_LINE} 行`).click();
-  const editor = await waitFor("行评论编辑框", () => root.querySelector(".file-line-comment-editor"));
-  expectInsideViewport(editor, "行评论编辑框");
-  const textarea = requireElement(root, "[data-comment-input]");
-  textarea.value = COMMENT_TEXT;
-  textarea.dispatchEvent(new Event("input", { bubbles: true }));
-  const submit = requireElement(root, ".project-files-primary");
-  expect(!submit.disabled, "填写评论后提交按钮仍是禁用状态");
-  const style = getComputedStyle(submit);
-  expectEqual(style.backgroundColor, EXPECTED[testCase.scheme].primaryFill, "提交按钮底色");
-  expectEqual(style.color, EXPECTED[testCase.scheme].primaryText, "提交按钮文字颜色");
-  expectRootColors(testCase.scheme);
+async function runCopyAndOpen(testCase) {
+  const { root, log, saved } = await mount(testCase);
+  await openFile(root, "src/app.js");
+  click(root, "复制路径");
+  await called(log, "host.clipboard.writeText", { text: `${FOLDER}/src/app.js` });
+  contextMenu(need(root, ".crumb", "定位 src"));
+  choose(await menu(root), "复制相对路径");
+  await called(log, "host.clipboard.writeText", { text: "src" });
+
+  click(root, "用 VS Code 打开");
+  await called(log, "host.fs.open", { path: "src/app.js", with: "vscode" });
+  click(root, "选择打开方式");
+  choose(await menu(root), "在访达中显示");
+  await called(log, "host.fs.open", { path: "src/app.js", with: "reveal" });
+  await waitFor("记住打开方式", () => find(root, "button.open-main", "在访达中显示"));
+  expectEqual(saved.value?.opener, "reveal", "保存的打开方式");
+
+  click(root, "添加到会话");
+  await called(log, "host.workspace.composer.insert", { kind: "path", reference: { path: "src/app.js", expectedIsDirectory: false } });
 }
 
-// 提交：评论内容、行号、文件路径和该行原文都要进入会话请求，提交后编辑框关闭。
-async function runSubmit(testCase) {
-  const { root, log } = await openTree(testCase);
-  requireByLabel(root, ".file-tree-main-action", "展开 src").click();
-  await waitFor("展开 src 后的文件", () => findByLabel(root, ".file-tree-main-action", "打开 app.js"));
-  requireByLabel(root, ".file-tree-main-action", "打开 app.js").click();
-  await waitForPreview(root);
-  requireByLabel(root, "button", `评论第 ${COMMENT_LINE} 行`).click();
-  await waitFor("行评论编辑框", () => root.querySelector("[data-comment-input]"));
-  const textarea = requireElement(root, "[data-comment-input]");
-  textarea.value = COMMENT_TEXT;
-  textarea.dispatchEvent(new Event("input", { bubbles: true }));
-  requireElement(root, ".project-files-primary").click();
-  await waitFor("提交后关闭行评论", () => !root.querySelector(".file-line-comment-editor"));
-  const request = log.find((item) => item.method === "host.workspace.composer.insert" && item.params?.kind === "line-comment");
-  expect(request, "提交后没有发送行评论请求");
-  expectEqual(request.params.reference?.comment, COMMENT_TEXT, "评论内容");
-  expectEqual(request.params.reference?.line, COMMENT_LINE, "评论行号");
-  expectEqual(request.params.reference?.path, "src/app.js", "评论文件路径");
-  expectEqual(request.params.reference?.expectedLine, SAMPLE_LINES[COMMENT_LINE - 1], "期望的行内容");
+async function runRename(testCase) {
+  const { root, log } = await mount(testCase);
+  await openFile(root, "src/app.js");
+  key(await waitRow(root, "src/app.js"), "F2");
+  let input = await waitFor("改名输入框", () => find(root, "input", "新名称"));
+  await waitFor("选中文件名", () => input.selectionEnd === 3 && input.selectionStart === 0);
+  type(input, "main.js");
+  key(input, "Enter");
+  await called(log, "host.fs.rename", { path: "src/app.js", newName: "main.js" });
+  await waitRow(root, "src/main.js");
+  await waitFor("页签改名", () => find(root, "button", "页签 main.js"));
+  await waitFor("预览仍是原内容", () => root.querySelector(".tok-keyword"));
+
+  // 改目录名后，打开着的页签跟着移动。
+  contextMenu(row(root, "src"));
+  choose(await menu(root), "重命名");
+  input = await waitFor("改名输入框", () => find(root, "input", "新名称"));
+  type(input, "lib");
+  key(input, "Enter");
+  await waitRow(root, "lib/main.js");
+  await waitFor("页签路径跟着目录", () => find(root, "button", "页签 main.js")?.title === "lib/main.js");
+
+  // 重名时提示错误，输入框保留；Esc 放弃。
+  key(row(root, "package.json"), "F2");
+  input = await waitFor("改名输入框", () => find(root, "input", "新名称"));
+  type(input, ".gitignore");
+  key(input, "Enter");
+  const toast = await waitFor("错误提示", () => root.querySelector(".ui-toast.is-error:not([hidden])"));
+  expect(toast.textContent.includes("同名文件已经存在"), `错误提示没有带原因：${toast.textContent}`);
+  key(need(root, "input", "新名称"), "Escape");
+  await waitRow(root, "package.json");
 }
 
-const RUNNERS = { tree: runTree, preview: runPreview, font: runFont, fallback: runFallback, submit: runSubmit };
+async function runCreateAndTrash(testCase) {
+  const { root, log } = await mount(testCase);
+  contextMenu(row(root, "src"));
+  choose(await menu(root), "新建文件");
+  let input = await waitFor("新建输入框", () => find(root, "input", "新文件名称"));
+  type(input, "a/b");
+  key(input, "Enter");
+  await waitFor("名称校验", () => root.querySelector(".ui-toast.is-error:not([hidden])"));
+  expectEqual(calls(log, "host.fs.create").length, 0, "无效名称不应调用宿主");
+  type(input, "util.js");
+  key(input, "Enter");
+  await called(log, "host.fs.create", { path: "src/util.js", isDirectory: false });
+  await waitFor("新文件打开页签", () => find(root, "button", "页签 util.js"));
+
+  if (isNarrow()) click(root, "显示或隐藏文件树");
+  click(root, "新建文件夹");
+  input = await waitFor("新建输入框", () => find(root, "input", "新文件夹名称"));
+  type(input, "dist");
+  key(input, "Enter");
+  await called(log, "host.fs.create", { path: "src/dist", isDirectory: true });
+
+  // 取消时不删除。
+  key(await waitRow(root, "src/util.js"), "Delete");
+  let dialog = await waitFor("确认框", () => root.querySelector(".dialog"));
+  click(dialog, "取消");
+  expectEqual(calls(log, "host.fs.trash").length, 0, "取消后不应删除");
+  key(row(root, "src/util.js"), "Delete");
+  dialog = await waitFor("确认框", () => root.querySelector(".dialog"));
+  click(dialog, "移到废纸篓");
+  await called(log, "host.fs.trash", { path: "src/util.js" });
+  await waitFor("页签关闭", () => !find(root, "button", "页签 util.js"));
+  await waitFor("文件树移除", () => !row(root, "src/util.js"));
+}
+
+async function runSearchAndFind(testCase) {
+  const { root, log } = await mount(testCase);
+  const filter = need(root, "input", "筛选文件");
+  type(filter, "报告");
+  await called(log, "host.fs.search", { query: "报告" });
+  const result = await waitRow(root, "reports/安全测试报告.md");
+  expect(result.textContent.includes("reports"), "搜索结果没有显示所在目录");
+  key(filter, "Escape");
+  await waitRow(root, "src");
+
+  await openFile(root, "src/app.js");
+  key(need(root, ".preview-body"), "f", { ctrlKey: true });
+  const input = await waitFor("查找框", () => find(root, "input", "在文件中查找"));
+  type(input, "price");
+  expectEqual(root.querySelectorAll("mark.find-match").length, 1, "匹配数");
+  type(input, "value1");
+  const count = root.querySelectorAll("mark.find-match").length;
+  expect(count > 1, "匹配数应大于 1");
+  key(input, "Enter");
+  expect(need(root, ".find-bar").textContent.includes(`2/${count}`), "回车没有跳到下一个");
+  key(input, "Escape");
+  await waitFor("关闭查找", () => !root.querySelector("mark.find-match"));
+}
+
+async function runTabs(testCase) {
+  const { root, host, saved, log } = await mount(testCase);
+  await openFile(root, "src/app.js");
+  await openFile(root, "src/run.sh");
+  // 单击打开的是预览页签，下一个单击替换它。
+  expectEqual(root.querySelectorAll(".tab").length, 1, "预览页签数");
+  (await waitRow(root, "src/run.sh")).dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  await openFile(root, "package.json");
+  expectEqual(root.querySelectorAll(".tab").length, 2, "固定后再打开的页签数");
+
+  // 重新挂载后恢复页签和展开的目录。
+  mounted.instance.dispose();
+  const again = plugin.activate({ ...host, getState: () => saved.value });
+  mounted.instance = again;
+  log.length = 0;
+  await again.mount(root, CONTEXT);
+  await waitRow(root, "src/app.js");
+  await waitFor("恢复的页签", () => find(root, "button", "页签 run.sh") && find(root, "button", "页签 package.json"));
+
+  contextMenu(need(root, "button", "页签 package.json"));
+  choose(await menu(root), "关闭其他");
+  await waitFor("只剩一个页签", () => root.querySelectorAll(".tab").length === 1);
+}
+
+async function runFailures(testCase) {
+  const { root, log } = await mount(testCase);
+  await openFile(root, "reports/broken.bin");
+  await waitFor("读取失败", () => root.querySelector(".preview-body .ui-empty"));
+  expect(root.querySelector(".preview-body").textContent.includes("文件不是 UTF-8 文本"), "没有显示失败原因");
+  click(need(root, ".preview-body"), "在访达中显示");
+  await called(log, "host.fs.open", { path: "reports/broken.bin", with: "reveal" });
+  await openFile(root, "assets/flow.png");
+  await waitFor("图片预览", () => root.querySelector(".image-view img")?.naturalWidth === 1);
+}
+
+async function runComment(testCase) {
+  const { root, log } = await mount(testCase);
+  await openFile(root, "src/app.js");
+  click(root, `评论第 ${COMMENT_LINE} 行`);
+  const input = await waitFor("行评论编辑框", () => root.querySelector("[data-comment-input]"));
+  type(input, COMMENT_TEXT);
+  const editor = need(root, ".line-comment").getBoundingClientRect();
+  expect(editor.left >= 0 && editor.right <= innerWidth, "行评论编辑框超出视口");
+  if (testCase.shot) return;
+  click(root, "添加到对话框");
+  await waitFor("提交后关闭行评论", () => !root.querySelector(".line-comment"));
+  await called(log, "host.workspace.composer.insert", {
+    kind: "line-comment",
+    reference: { comment: COMMENT_TEXT, expectedLine: SAMPLE_LINES[COMMENT_LINE - 1], line: COMMENT_LINE, path: "src/app.js" },
+  });
+}
+
+async function runWidth(testCase) {
+  const { root } = await mount(testCase);
+  await openFile(root, LONG_NAME);
+  expectLayout(root);
+  if (testCase.kind === "font") expectEqual(getComputedStyle(document.documentElement).fontSize, "17.5px", "根字号（字体缩放 1.25）");
+}
+
+const RUNNERS = {
+  overview: runOverview, menu: runMenu, report: runReport, copy: runCopyAndOpen, rename: runRename, create: runCreateAndTrash,
+  search: runSearchAndFind, tabs: runTabs, failures: runFailures, comment: runComment, width: runWidth, font: runWidth, fallback: runWidth,
+};
+
+const cases = [];
+const add = (kind, scheme, width, shot = null) => cases.push({ name: `${scheme} ${width}px ${kind}${shot ? " 截图" : ""}`, kind, scheme, width, shot });
+for (const scheme of ["light", "dark"]) {
+  add("overview", scheme, 760, "code");
+  add("report", scheme, 760, "report");
+  add("menu", scheme, 760, "menu");
+  add("comment", scheme, 760, "comment");
+  add("overview", scheme, 420, "narrow");
+}
+for (const kind of ["copy", "rename", "create", "search", "tabs", "failures", "comment"]) {
+  add(kind, "light", 900);
+}
+for (const kind of ["rename", "create", "menu"]) add(kind, "dark", 360);
+for (const width of [1440, 880, 560, 320]) add("width", "light", width);
+add("font", "light", 320);
+add("fallback", "dark", 560);
 
 async function run(name) {
   try {
@@ -298,10 +508,12 @@ async function run(name) {
     const testCase = cases.find((item) => item.name === name);
     expect(testCase, `没有这个用例：${name}`);
     await new Promise((resolve) => setTimeout(resolve, 30));
-    const outcome = (await RUNNERS[testCase.kind](testCase)) ?? {};
-    return { name, ok: true, hover: outcome.hover ?? null };
+    await RUNNERS[testCase.kind](testCase);
+    // 等在途的重画结束，截图才稳定。
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return { name, ok: true };
   } catch (error) {
-    return { name, ok: false, hover: null, error: error instanceof Error ? error.message : String(error) };
+    return { name, ok: false, error: error instanceof Error ? error.message : String(error) };
   }
 }
 

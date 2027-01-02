@@ -3,8 +3,7 @@
 //
 //   node tests/frontend-ui/run.mjs [--frontend <path/to/index.js>] [--screenshots <dir>]
 //
-// --frontend 用另一份构建运行同样的检查。--screenshots 为截图用例写出 PNG：
-// tree-<配色>-<宽度>.png（文件树，鼠标悬停在长文件名行上以显示添加按钮）和 preview-<配色>-<宽度>.png（打开了行评论）。
+// --frontend 用另一份构建运行同样的检查。--screenshots 为截图用例写出 2 倍像素的 PNG：<名称>-<配色>-<宽度>.png。
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -15,7 +14,7 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const defaultFrontend = resolve(here, "../../com.xsec.desktop/frontend/index.js");
-const VIEWPORT_HEIGHT = 900;
+const VIEWPORT_HEIGHT = 720;
 const CHROME_CANDIDATES = [
   process.env.CHROME_BIN,
   "/usr/bin/google-chrome",
@@ -202,7 +201,7 @@ async function main() {
     const setScheme = (scheme) =>
       cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] }, sessionId);
     const setViewport = (width) =>
-      cdp.send("Emulation.setDeviceMetricsOverride", { width, height: VIEWPORT_HEIGHT, deviceScaleFactor: 1, mobile: false }, sessionId);
+      cdp.send("Emulation.setDeviceMetricsOverride", { width, height: VIEWPORT_HEIGHT, deviceScaleFactor: options.screenshots ? 2 : 1, mobile: false }, sessionId);
 
     const cases = await evaluate(cdp, sessionId, "window.filesFrontendTests.ready");
     if (options.screenshots) mkdirSync(options.screenshots, { recursive: true });
@@ -217,16 +216,7 @@ async function main() {
         console.log(`FAIL  ${result.name}\n      ${result.error}`);
       }
       if (options.screenshots && testCase.shot) {
-        if (result.hover) {
-          await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: result.hover.x, y: result.hover.y }, sessionId);
-          await sleep(200);
-        }
-        const height = await evaluate(cdp, sessionId, "Math.max(document.documentElement.scrollHeight, innerHeight)");
-        const { data } = await cdp.send("Page.captureScreenshot", {
-          format: "png",
-          captureBeyondViewport: true,
-          clip: { x: 0, y: 0, width: testCase.width, height, scale: 1 },
-        }, sessionId);
+        const { data } = await cdp.send("Page.captureScreenshot", { format: "png" }, sessionId);
         const file = join(options.screenshots, `${testCase.shot}-${testCase.scheme}-${testCase.width}.png`);
         writeFileSync(file, Buffer.from(data, "base64"));
         console.log(`shot  ${file}`);
@@ -252,7 +242,7 @@ async function runCase(cdp, sessionId, testCase) {
       "timed out after 60 s",
     );
   } catch (error) {
-    return { name: testCase.name, ok: false, hover: null, error: error.message };
+    return { name: testCase.name, ok: false, error: error.message };
   }
 }
 
